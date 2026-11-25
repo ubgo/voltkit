@@ -133,6 +133,7 @@ tasks:
   ci:
     desc: Full local gate — format, vet, race tests, build
     cmds:
+      - task: names:check
       - task: fmt:check
       - task: vet
       - task: test:race
@@ -146,3 +147,8 @@ tasks:
     cmds:
       - rm -rf {{.BIN_DIR}}
       - find . -name cover.out -delete
+
+  names:check:
+    desc: Fail if a tracked file holds a private name listed (as a sha256 hash) in .github/denyhash.txt
+    cmds:
+      - bash scripts/check-names.sh
