@@ -4,9 +4,11 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/ubgo/voltkit/apps/volt/changelog"
+	"github.com/ubgo/voltkit/apps/volt/forge"
 	"github.com/ubgo/voltkit/apps/volt/publish"
 	"github.com/ubgo/voltkit/apps/volt/release"
 	"github.com/ubgo/voltkit/apps/volt/streams"
@@ -30,9 +32,17 @@ func newReleaseCommand() *cobra.Command {
 The CI path:         volt release --from-tag notes/v1.4.0   (tag already exists)
 Dry run:             volt release <dir> --snapshot          (build all, publish nothing)
 
-Order is fixed by design: tests → reserve tag → build → publish → verify.
-Everything reversible happens before anything permanent; a failure after the
-tag exists is recovered by re-running --from-tag (idempotent).`,
+Order is fixed by design: push check → tests → reserve tag → build → publish
+→ verify. Everything reversible happens before anything permanent; a failure
+after the tag exists is recovered by re-running --from-tag (idempotent).
+
+The push check stops the release, with nothing tagged, when git cannot push
+to origin or the GitHub account volt publishes as cannot write the
+repository. That account is, in order: GH_TOKEN (or GITHUB_TOKEN); the gh
+login named by GH_ACCOUNT; the gh login named by git config
+credential.https://github.com.username; gh's active account.
+
+  GH_ACCOUNT=<login> volt release ./cmd/notes --bump patch`,
 		Args: cobra.RangeArgs(0, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o := release.Options{
@@ -80,6 +90,11 @@ tag exists is recovered by re-running --from-tag (idempotent).`,
 			o.Repo = repo.String()
 			if repo != "" {
 				o.ChangelogURL = f.FileURL(repo, changelog.FileName)
+			}
+			// Check the publishing credential before anything permanent;
+			// a snapshot publishes nothing, so it needs no check.
+			if c, ok := f.(forge.PublishChecker); ok && repo != "" && !snapshot {
+				o.Preflight = func(log io.Writer) error { return c.CheckPublish(".", repo, log) }
 			}
 			// Brew config travels from the released directory's .volt.yml.
 			if o.Dir != "" {

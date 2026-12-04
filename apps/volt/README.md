@@ -186,7 +186,7 @@ The mechanic (the cruft / copier-update model): re-render the template at the **
 | [`changelog`](./changelog) | `## [x.y.z]` section extraction with a generated fallback |
 | [`forge`](./forge) | THE seam to any code host: detection, repo identity, URL shapes, publish drivers, auth probes, per-forge CI file sets. Implementations: GitHub (gh), GitLab (glab — live E2E pending). Nothing outside it may name a forge (docs/proposals/forge-provider.md, docsi/FORGE_GITLAB_PLAN.md) |
 | [`publish`](./publish) | the `Publisher` interface, gh implementation, publish verification |
-| [`release`](./release) | the orchestrator: tests → reserve → build → publish → verify (ADR-R10) |
+| [`release`](./release) | the orchestrator: push check → tests → reserve → build → publish → verify (ADR-R10) |
 | [`cicheck`](./cicheck) | module discovery, changed-vs-base narrowing, the per-module gate |
 | [`genfiles`](./genfiles) | hash-guarded generated files (ADR-R11), their embedded templates, the skills lint + `gen skills` targets |
 | [`streams`](./streams) | stream discovery for `status`/`--bump`: prefixes, newest versions, commits-since |
@@ -206,13 +206,33 @@ Three levels; the first two run in `task ci` at the repo root.
 
 ## Credentials — how volt authenticates, and testing with `GH_TOKEN`
 
-Volt never stores or configures tokens. Publishing and probing go through the `gh` CLI, which resolves its credential in this order:
+Volt never stores tokens. Publishing and probing go through the `gh` CLI, and every `gh` call volt makes runs as one credential, chosen in this order:
 
 ```
-GH_TOKEN  →  GITHUB_TOKEN  →  your keychain login (gh auth login)
+GH_TOKEN / GITHUB_TOKEN          used as is (CI, or a token you pass)
+GH_ACCOUNT=<login>               that gh login's stored token (gh auth token --user <login>)
+git config credential.https://github.com.username
+                                 the gh login git is told to use for github.com in this repo
+gh's active account              what plain `gh` would use
 ```
 
-**Locally** that means zero setup: your `gh auth` identity is used, and `volt doctor` / `volt release` act as you. **In CI** the generated workflow surfaces a token as `GH_TOKEN` (the automatic `github.token` by default), and `gh` picks it up — volt needs no plumbing of its own.
+**Locally** with one gh login that means zero setup. **With several gh logins** (a personal and a work account, say) the active one is whichever you switched to last, which need not be the one that owns the repository; pick it per command or per repository:
+
+```sh
+GH_ACCOUNT=alice volt release ./cmd/notes --bump patch        # this command
+git config credential.https://github.com.username alice       # this repository, for git and volt alike
+```
+
+A `GH_ACCOUNT` that gh has no login for is an error, never a silent fallback. A git username gh has no login for falls back to the active account, and the release log says so. **In CI** the generated workflow surfaces a token as `GH_TOKEN` (the automatic `github.token` by default), and `gh` picks it up — volt needs no plumbing of its own.
+
+### The push check
+
+Before anything permanent (before the tests, long before the tag) `volt release` checks that it can publish:
+
+- **git** can push to `origin`: a `git push --dry-run` with git's own credentials, which opens the remote's receive side without sending anything;
+- **the GitHub account** volt will publish as has push permission on the repository (`gh api repos/<owner>/<repo> --jq .permissions.push`).
+
+If either cannot write, the release stops with nothing tagged and the error names the account, why it was chosen, any other logged-in gh account that *can* push, and how to pick it. Volt never switches to that account by itself: publishing under an identity you did not pick is a wrong answer that looks right. An app or Actions token reports no permissions to this check; volt then proceeds and logs that it was not checked, since the workflow's `permissions:` block governs that token. `--snapshot` publishes nothing and skips the check; `--from-tag` checks only the GitHub side, as the tag is already pushed.
 
 ### Rehearsing CI behaviour locally
 
@@ -235,7 +255,7 @@ Use cases, with how to build each token (github.com → Settings → Developer s
 | a token that cannot SEE a private repo | PAT scoped to no repositories | 404 (private repos 404 rather than 403) |
 | read-only access | PAT with *Contents: read* only | visible but unwritable |
 
-One boundary to know: `GH_TOKEN` governs only the **gh side** — publishing, release verification, doctor's checks. Pushing tags uses git's own credentials (SSH key / credential helper) and ignores `GH_TOKEN` entirely.
+One boundary to know: `GH_TOKEN` and `GH_ACCOUNT` govern only the **gh side** — publishing, release verification, doctor's checks. Pushing tags uses git's own credentials (SSH key / credential helper) and ignores them; the push check above tests both sides, because either one lacking write access used to surface only after the other had made something permanent.
 
 ## Skills integration
 

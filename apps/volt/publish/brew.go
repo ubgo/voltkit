@@ -16,9 +16,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"text/template"
+
+	"github.com/ubgo/voltkit/apps/volt/forge/ghcli"
 )
 
 // BrewConfig is the `brew:` block of .volt.yml.
@@ -186,6 +187,7 @@ func PushFormula(tap, binary, formula, message string) error {
 	return err
 }
 
+// ghAPI calls the GitHub API through gh as the chosen credential (ghcli).
 func ghAPI(method, path string, body []byte) ([]byte, error) {
 	args := []string{"api", "-X", method, path}
 	var stdin io.Reader
@@ -193,14 +195,11 @@ func ghAPI(method, path string, body []byte) ([]byte, error) {
 		args = append(args, "--input", "-")
 		stdin = bytes.NewReader(body)
 	}
-	cmd := exec.Command("gh", args...)
-	cmd.Stdin = stdin
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("gh api %s %s: %s", method, path, strings.TrimSpace(errb.String()))
+	out, err := ghcli.Run("", stdin, args...)
+	if err != nil {
+		return nil, err
 	}
-	return out.Bytes(), nil
+	return []byte(out), nil
 }
 
 // FormulaSHA256 is exposed for tests: the hash brew will verify.

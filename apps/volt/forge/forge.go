@@ -11,11 +11,13 @@
 // may name a forge — no github.com literals, no `gh` invocations, no
 // forge-conditional branches in command or orchestration code. publish/ is
 // grandfathered as the GitHub publish driver that forge.GitHub returns; new
-// forge-touching code goes here.
+// forge-touching code goes here. Every `gh` execution, publish/'s included,
+// goes through forge/ghcli, which applies the one chosen GitHub credential.
 package forge
 
 import (
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 
@@ -95,6 +97,18 @@ type Forge interface {
 	// Doctor runs this forge's release-readiness probes (CLI present,
 	// authenticated, …). Read-only.
 	Doctor() []Check
+}
+
+// PublishChecker is implemented by a forge that can tell, before anything
+// permanent, whether the credential volt will publish with may write the
+// repository. Optional by design: a forge that cannot check does not
+// implement it (rather than returning a fake "yes"), and `volt release`
+// discovers that by type assertion. GitHub implements it; GitLab does not yet.
+type PublishChecker interface {
+	// CheckPublish returns an error naming the identity and the fix when
+	// publishing to repo from dir would be refused, and logs the identity
+	// that will publish when it would not.
+	CheckPublish(dir string, repo Repo, log io.Writer) error
 }
 
 // Publisher mirrors publish.Publisher so this package does not import

@@ -82,6 +82,17 @@ func PushTag(dir, remote, tag string) error {
 	return err
 }
 
+// CanPush reports whether git's own credentials (SSH key or credential
+// helper) may push to remote, without pushing anything: a dry-run push
+// still opens the remote's receive side, which is where a host refuses an
+// identity without write access. --no-verify keeps the repository's
+// pre-push hooks out of a check that sends nothing. The ref is a name no
+// release uses, so the check never collides with a real tag.
+func CanPush(dir, remote string) error {
+	_, err := run(dir, "push", "--dry-run", "--no-verify", remote, "HEAD:refs/volt/push-check")
+	return err
+}
+
 // FetchTags refreshes local tags from the remote — required before computing
 // a next version, and again after losing a push race.
 func FetchTags(dir, remote string) error {

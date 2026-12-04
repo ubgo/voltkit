@@ -2,11 +2,15 @@ package release
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ubgo/voltkit/apps/volt/forge"
+	"github.com/ubgo/voltkit/apps/volt/forge/ghcli/ghclitest"
 )
 
 // fakePub is an in-memory Publisher.
@@ -746,5 +750,58 @@ func TestFromTagKeepsBrewChannel(t *testing.T) {
 	}
 	if pushed != "khanakia/homebrew-tap" {
 		t.Fatalf("--from-tag republish must keep the brew channel, got %q", pushed)
+	}
+}
+
+// The half-finished release: the active gh account can read the repository
+// but not push, so `gh release create` failed AFTER the tag was pushed. The
+// publish check must refuse first — no tag locally or on the remote, and
+// the tests (minutes, in a real repository) are not even run.
+func TestPublishCheckRefusalTagsNothing(t *testing.T) {
+	root := repo(t)
+	ghclitest.Install(t, "bob",
+		ghclitest.Account{Login: "alice", Token: "fake-token-alice", Push: ghclitest.Yes},
+		ghclitest.Account{Login: "bob", Token: "fake-token-bob", Push: ghclitest.No})
+	// A failing test proves the order: had the tests run, the error would
+	// be theirs.
+	if err := os.WriteFile(filepath.Join(root, "version/lib_test.go"),
+		[]byte("package version\n\nimport \"testing\"\n\nfunc TestV(t *testing.T) { t.Fatal(\"boom\") }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, root, "add", ".")
+	mustGit(t, root, "commit", "-q", "-m", "break")
+	pub := newFakePub()
+	_, err := Run(Options{Root: root, Dir: "version", Version: "v0.3.0", Publisher: pub,
+		Preflight: func(log io.Writer) error { return forge.GitHub{}.CheckPublish(root, ghclitest.Repo, log) }})
+	if err == nil || !strings.Contains(err.Error(), "cannot push") || !strings.Contains(err.Error(), "GH_ACCOUNT=alice") {
+		t.Fatalf("want the publish check's refusal, got %v", err)
+	}
+	assertNoTags(t, root)
+	if len(pub.bodies) != 0 {
+		t.Fatalf("nothing may be published: %v", pub.bodies)
+	}
+}
+
+// git's own credentials are checked the same way: a remote git cannot push
+// to stops the release before the tag is created.
+func TestGitPushCheckRefusalTagsNothing(t *testing.T) {
+	root := repo(t)
+	mustGit(t, root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
+	_, err := Run(Options{Root: root, Dir: "version", Version: "v0.3.0", Publisher: newFakePub()})
+	if err == nil || !strings.Contains(err.Error(), "git cannot push") {
+		t.Fatalf("want the git push check's refusal, got %v", err)
+	}
+	assertNoTags(t, root)
+}
+
+func assertNoTags(t *testing.T, root string) {
+	t.Helper()
+	out, _ := exec.Command("git", "-C", root, "tag", "-l").Output()
+	if strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("a refused release must tag nothing, got %q", out)
+	}
+	remote, _ := exec.Command("git", "-C", root, "ls-remote", "--tags", "origin").Output()
+	if strings.TrimSpace(string(remote)) != "" {
+		t.Fatalf("a refused release must push nothing, got %q", remote)
 	}
 }
