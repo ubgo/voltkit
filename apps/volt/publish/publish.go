@@ -10,12 +10,12 @@
 package publish
 
 import (
-	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/ubgo/voltkit/apps/volt/forge/ghcli"
 )
 
 // Publisher is the publish target. Exactly one real implementation exists
@@ -41,15 +41,11 @@ type GH struct {
 	Dir string // repo directory gh runs in (it infers the GitHub repo from the remote)
 }
 
+// run executes gh in the repo directory as the chosen credential
+// (ghcli.Resolve: GH_TOKEN, GH_ACCOUNT, git's github.com username, or gh's
+// active account).
 func (g GH) run(args ...string) (string, error) {
-	cmd := exec.Command("gh", args...)
-	cmd.Dir = g.Dir
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("gh %s: %s", strings.Join(args, " "), strings.TrimSpace(errb.String()))
-	}
-	return strings.TrimSpace(out.String()), nil
+	return ghcli.Run(g.Dir, nil, args...)
 }
 
 func (g GH) ReleaseExists(tag string) bool {

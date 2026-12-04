@@ -2,7 +2,9 @@
 // `volt release` (spec, "volt release — the human path" + ADR-R10).
 //
 // The step ORDER is the design: everything reversible happens before anything
-// permanent. tests → reserve tag → build → publish → verify. A failure after
+// permanent. push check → tests → reserve tag → build → publish → verify.
+// The push check (git's credentials and the forge's) exists so a missing
+// write permission is found while nothing is permanent. A failure after
 // the tag exists leaves an orphan tag, which --from-tag re-runs idempotently;
 // the alternative (build first, tag last) would rebuild under a different
 // version whenever the push loses a race.
@@ -56,6 +58,11 @@ type Options struct {
 	// Brew configures the Homebrew channel; zero value disables it.
 	Brew      publish.BrewConfig
 	Publisher publish.Publisher
+	// Preflight checks, before anything permanent, that the credential the
+	// publisher will use may write the repository (forge.PublishChecker).
+	// Nil skips it: a forge that cannot check, and tests with a fake
+	// publisher.
+	Preflight func(log io.Writer) error
 	// WarmProxy and PushFormula default to the real implementations in
 	// NewDefaultHooks; tests substitute fakes. Nil WarmProxy disables the
 	// proxy step entirely.
@@ -145,6 +152,23 @@ func Run(o Options) (Result, error) {
 		o.Version = SnapshotPrefix + short
 		_, _ = fmt.Fprintf(log, "snapshot build %s — publishing nothing\n", o.Version)
 		return buildOnly(o, cfg, res, log)
+	}
+
+	// --- step 1.5: can this run publish at all? ------------------------
+	// Before the tests, because they can take minutes, and long before the
+	// tag: the tag push uses git's credentials and the GitHub release uses
+	// the forge's, so either one lacking write access used to show up only
+	// after the other had made something permanent (a pushed tag with no
+	// release). A tag already on the remote (--from-tag) needs no push.
+	if o.FromTag == "" {
+		if err := gitx.CanPush(o.Root, Remote); err != nil {
+			return res, fmt.Errorf("git cannot push to %s with the credentials it has — nothing was tagged: %w", Remote, err)
+		}
+	}
+	if o.Preflight != nil {
+		if err := o.Preflight(log); err != nil {
+			return res, err
+		}
 	}
 
 	// --- step 2: tests before anything permanent ----------------------

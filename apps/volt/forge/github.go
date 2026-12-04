@@ -6,9 +6,11 @@ package forge
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 
+	"github.com/ubgo/voltkit/apps/volt/forge/ghcli"
 	"github.com/ubgo/voltkit/apps/volt/genfiles"
 	"github.com/ubgo/voltkit/apps/volt/publish"
 )
@@ -44,12 +46,8 @@ func (GitHub) ParseRemote(url string) (Repo, bool) {
 // then parsing the origin URL directly — so generation works on a repo whose
 // remote is configured but not yet pushed to GitHub.
 func (g GitHub) RepoOf(dir string) Repo {
-	cmd := exec.Command("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner")
-	cmd.Dir = dir
-	if out, err := cmd.Output(); err == nil {
-		if s := strings.TrimSpace(string(out)); s != "" {
-			return Repo(s)
-		}
+	if out, err := ghcli.Run(dir, nil, "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"); err == nil && out != "" {
+		return Repo(out)
 	}
 	raw, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
@@ -91,7 +89,7 @@ func (GitHub) Doctor() []Check {
 		Bad:  "gh not found — releases cannot publish; https://cli.github.com",
 	})
 	if ghErr == nil {
-		authErr := exec.Command("gh", "auth", "status").Run()
+		_, authErr := ghcli.Run("", nil, "auth", "status")
 		checks = append(checks, Check{
 			OK:   authErr == nil,
 			Good: "gh authenticated",
@@ -119,24 +117,24 @@ func (GitHub) ArchiveTarballURL(repo Repo, commit string) string {
 // caller falls back to a placeholder that fails loudly at `go mod tidy`
 // rather than silently claiming a namespace.
 func (GitHub) UserLogin() string {
-	out, err := exec.Command("gh", "api", "user", "--jq", ".login").Output()
+	out, err := ghcli.Run("", nil, "api", "user", "--jq", ".login")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return out
 }
 
 // ReleaseTags lists the repo's release tag names, newest first, filtered by
 // prefix. Self-update needs it because the repo-wide "latest" is useless in
 // a monorepo — the newest release may belong to any stream.
 func (GitHub) ReleaseTags(repo Repo, prefix string) ([]string, error) {
-	out, err := exec.Command("gh", "api", "repos/"+repo.String()+"/releases?per_page=100",
-		"--jq", fmt.Sprintf(`[.[].tag_name | select(startswith(%q))]`, prefix)).Output()
+	out, err := ghcli.Run("", nil, "api", "repos/"+repo.String()+"/releases?per_page=100",
+		"--jq", fmt.Sprintf(`[.[].tag_name | select(startswith(%q))]`, prefix))
 	if err != nil {
 		return nil, fmt.Errorf("listing releases (is gh installed and authenticated?): %w", err)
 	}
 	var tags []string
-	if err := json.Unmarshal(out, &tags); err != nil {
+	if err := json.Unmarshal([]byte(out), &tags); err != nil {
 		return nil, fmt.Errorf("parse release list: %w", err)
 	}
 	return tags, nil
@@ -155,4 +153,79 @@ func (GitHub) CIFiles() []genfiles.File { return genfiles.GitHubWorkflows }
 // template refs through `git ls-remote` on it (no API, no rate limits).
 func (GitHub) CloneURL(repo Repo) string {
 	return fmt.Sprintf("https://github.com/%s.git", repo)
+}
+
+// CheckPublish implements PublishChecker: before anything permanent, it asks
+// GitHub whether the credential volt will publish with (ghcli.Resolve) may
+// push to repo. A release whose tag is pushed and whose GitHub release then
+// fails is half done, and a pushed tag can never be taken back, so a
+// permission problem must stop the release while nothing exists yet.
+//
+// Three answers, from `.permissions.push` on the repository:
+//   - true: proceed, and log which identity publishes;
+//   - false (or the repository is not visible): stop, naming the identity,
+//     why it was chosen, any other logged-in gh account that CAN push, and
+//     how to pick one — never switching to it unasked;
+//   - absent: GitHub reports permissions for user credentials only, so an
+//     app or Actions token gets no answer here. Proceed and say so; the
+//     workflow's own `permissions:` block governs that token.
+func (GitHub) CheckPublish(dir string, repo Repo, log io.Writer) error {
+	cred, err := ghcli.Resolve(dir)
+	if err != nil {
+		return err
+	}
+	who := describe(dir, cred)
+	push, err := cred.Run(dir, nil, "api", "repos/"+repo.String(), "--jq", ".permissions.push")
+	if err != nil {
+		return fmt.Errorf("%s cannot read %s on GitHub (%v) — nothing was tagged.\n%s", who, repo, err, accountHelp(dir, repo, cred))
+	}
+	switch push {
+	case "true":
+		_, _ = fmt.Fprintf(log, "publishing to %s as %s\n", repo, who)
+		return nil
+	case "false":
+		return fmt.Errorf("%s can read %s but cannot push to it, so the GitHub release would fail after the tag is pushed — nothing was tagged.\n%s", who, repo, accountHelp(dir, repo, cred))
+	default:
+		_, _ = fmt.Fprintf(log, "publishing to %s as %s; GitHub reports no push permission for this credential (an app or Actions token), so it is not checked here\n", repo, who)
+		return nil
+	}
+}
+
+// describe names the identity for messages: the login and why it was
+// chosen. For an environment token or gh's active account the login is not
+// known locally, so GitHub is asked; an app token has none and is described
+// by its source alone.
+func describe(dir string, cred ghcli.Credential) string {
+	login := cred.Account
+	if login == "" {
+		login, _ = cred.Run(dir, nil, "api", "user", "--jq", ".login")
+	}
+	if login == "" {
+		return cred.Source
+	}
+	return fmt.Sprintf("the GitHub account %s (%s)", login, cred.Source)
+}
+
+// accountHelp is the fix half of a refused publish: the logged-in gh
+// accounts that can push to repo, then the general ways to choose one. It
+// only reads (gh's account list and each account's permission), and reports
+// the candidates rather than using one: which identity publishes is the
+// person's decision.
+func accountHelp(dir string, repo Repo, cred ghcli.Credential) string {
+	var b strings.Builder
+	logins, _ := ghcli.Credential{}.Run(dir, nil, "auth", "status", "--hostname", ghcli.Host, "--json", "hosts", "--jq", `.hosts["`+ghcli.Host+`"][].login`)
+	for _, login := range strings.Fields(logins) {
+		if login == cred.Account {
+			continue
+		}
+		other, err := ghcli.ForAccount(dir, login)
+		if err != nil {
+			continue
+		}
+		if push, err := other.Run(dir, nil, "api", "repos/"+repo.String(), "--jq", ".permissions.push"); err == nil && push == "true" {
+			fmt.Fprintf(&b, "  %s is logged in to gh and can push to %s: re-run with %s=%s\n", login, repo, ghcli.AccountEnv, login)
+		}
+	}
+	fmt.Fprintf(&b, "  To choose the account: %s=<login> for any login `gh auth status` lists, git config %s <login> in the repository, or GH_TOKEN set to a token with write access.", ghcli.AccountEnv, "credential.https://"+ghcli.Host+".username")
+	return b.String()
 }
