@@ -76,11 +76,14 @@ type Options struct {
 
 // Result is what a release produced.
 type Result struct {
-	Tag      string
-	Kind     detect.Kind
-	Assets   []string
-	Notes    string
-	Warnings []string
+	Tag string
+	// ModuleTag is the Go module tag a nested CLI module's release also
+	// pushed (`<dir>/vX.Y.Z`, see moduletag.go); "" when it needs none.
+	ModuleTag string
+	Kind      detect.Kind
+	Assets    []string
+	Notes     string
+	Warnings  []string
 }
 
 // Run executes the release. See the package comment for why the order is
@@ -129,6 +132,31 @@ func Run(o Options) (Result, error) {
 		}
 	}
 
+	// The module tag a nested CLI module also needs. Planned here, before
+	// anything permanent, so a wrong one stops the run with nothing tagged.
+	// cliTag is the release's own tag, composed from the directory even on
+	// --from-tag, so a module tag passed there is told apart from it.
+	var cliTag string
+	var modPlan moduleTagPlan
+	if !o.Snapshot { // a snapshot tags nothing
+		if cliTag, err = relname.Compose(res.Kind, o.Dir, cfg.Binary, o.Version); err != nil {
+			return res, err
+		}
+		var modWarn string
+		if modPlan, modWarn, err = planModuleTag(o, cfg, res.Kind, cliTag); err != nil {
+			return res, err
+		}
+		if modWarn != "" {
+			res.Warnings = append(res.Warnings, modWarn)
+		}
+	}
+	if o.FromTag != "" && o.FromTag != cliTag && o.FromTag == modPlan.Tag {
+		// Resolve maps a directory-named tag to the directory, which for a
+		// nested CLI module is the CLI: republishing it would make a second
+		// GitHub release under the module tag's name.
+		return res, fmt.Errorf("%s is the Go module tag of the CLI release %s — re-run with --from-tag %s", o.FromTag, cliTag, cliTag)
+	}
+
 	// --- step 1: refuse a dirty tree ----------------------------------
 	// Snapshot builds are exempt: they publish nothing and exist precisely
 	// for trying uncommitted work.
@@ -170,6 +198,15 @@ func Run(o Options) (Result, error) {
 			return res, err
 		}
 	}
+	// The commit both tags name: HEAD for a new release, the existing CLI
+	// tag's commit for a recovery run (whatever is checked out then).
+	tagCommit, err := releaseCommit(o.Root, o.FromTag)
+	if err != nil {
+		return res, err
+	}
+	if err := checkModuleTag(o.Root, modPlan, o.Version, tagCommit, o.FromTag == ""); err != nil {
+		return res, err
+	}
 
 	// --- step 2: tests before anything permanent ----------------------
 	// For a library the tag IS the release: the proxy caches a fetched
@@ -182,14 +219,11 @@ func Run(o Options) (Result, error) {
 	}
 
 	// --- step 3: compose the tag --------------------------------------
-	// Composed BEFORE the pre_release hook so the hook sees VOLT_TAG —
-	// a gate that logs or checks "what is about to be tagged" needs the
-	// name even though nothing is created yet.
+	// Composed (above) BEFORE the pre_release hook so the hook sees
+	// VOLT_TAG — a gate that logs or checks "what is about to be tagged"
+	// needs the name even though nothing is created yet.
 	if res.Tag == "" {
-		res.Tag, err = relname.Compose(res.Kind, o.Dir, cfg.Binary, o.Version)
-		if err != nil {
-			return res, err
-		}
+		res.Tag = cliTag
 	}
 
 	// --- step 3.5: the project's own gate ------------------------------
@@ -211,6 +245,13 @@ func Run(o Options) (Result, error) {
 	} else {
 		_, _ = fmt.Fprintf(log, "tag %s already exists — republishing it\n", res.Tag)
 	}
+	if modPlan.Tag != "" && !modPlan.Same {
+		if err := reserveModuleTag(o.Root, modPlan, tagCommit); err != nil {
+			return res, fmt.Errorf("tag %s exists but its Go module tag does not; fix and re-run `volt release --from-tag %s`: %w", res.Tag, res.Tag, err)
+		}
+		_, _ = fmt.Fprintf(log, "module tag %s (go install %s@latest)\n", modPlan.Tag, modPlan.Module)
+	}
+	res.ModuleTag = modPlan.Tag
 
 	// --- step 5: release notes ----------------------------------------
 	res.Notes = changelog.Notes(absDir, res.Tag, strings.TrimPrefix(o.Version, "v"), o.ChangelogURL)
@@ -280,11 +321,15 @@ func Run(o Options) (Result, error) {
 		return res, fmt.Errorf("published but verification FAILED:\n  %s", strings.Join(problems, "\n  "))
 	}
 
-	// Library: warm the public proxy — until it resolves, the release has
-	// not happened for consumers. Failure is a warning (private repos and
-	// proxy lag are expected), promoted to an error only under --strict.
-	if res.Kind == detect.KindLibrary && o.WarmProxy != nil {
-		mod, err := publish.ModulePath(absDir)
+	// Library, or a CLI with its module tag: warm the public proxy — until
+	// it resolves, the release has not happened for consumers (`go get`,
+	// `go install …@latest`). Failure is a warning (private repos and proxy
+	// lag are expected), promoted to an error only under --strict.
+	if (res.Kind == detect.KindLibrary || modPlan.Tag != "") && o.WarmProxy != nil {
+		mod, err := modPlan.Module, error(nil)
+		if mod == "" {
+			mod, err = publish.ModulePath(absDir)
+		}
 		if err != nil {
 			// Loud, never silent: an unresolvable module means the proxy
 			// step cannot even be attempted.
@@ -467,6 +512,16 @@ func buildOnly(o Options, cfg voltcfg.Config, res Result, log io.Writer) (Result
 	res.Warnings = b.Warnings
 	res.Assets = b.Assets
 	return res, nil
+}
+
+// releaseCommit is the commit a release's tags name: the existing tag's
+// for a recovery run, HEAD otherwise (also for --from-tag naming a tag not
+// yet made, which step 4 creates at HEAD).
+func releaseCommit(root, fromTag string) (string, error) {
+	if fromTag != "" && gitx.TagExists(root, fromTag) {
+		return gitx.TagCommit(root, fromTag)
+	}
+	return gitx.Head(root)
 }
 
 // runGo executes a go subcommand in dir, returning combined output.

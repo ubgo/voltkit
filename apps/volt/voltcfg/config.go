@@ -42,6 +42,18 @@ type Config struct {
 	// They take the main binary's build settings; only the main binary's
 	// version stamp is verified, since a helper need not carry the symbol.
 	ExtraBinaries []string `yaml:"extra_binaries"`
+	// ModuleTag controls the second tag a CLI release gets when the CLI's
+	// directory is a Go module of its own below the repo root (it has its
+	// own go.mod). The CLI tag (`<binary>/vX.Y.Z`) is not a tag Go can
+	// resolve for that module: `go install <module>@latest` looks only at
+	// tags named by the module's directory (`<dir>/vX.Y.Z`). Unset or true:
+	// the release also pushes `<dir>/vX.Y.Z` at the same commit, so
+	// `go install …@latest` installs the version just released. false: the
+	// CLI tag only, for a repo that does not want its CLI installable with
+	// `go install`. Pointer so an absent field (the default, on) is told
+	// apart from an explicit false. Ignored for a library, the repo root,
+	// and a CLI directory with no go.mod of its own.
+	ModuleTag *bool `yaml:"module_tag"`
 
 	LDFlags LDFlags `yaml:"ldflags"`
 
@@ -120,6 +132,10 @@ type SkillsConfig struct {
 	// Dir overrides the directory name (default "skills").
 	Dir string `yaml:"dir"`
 }
+
+// ModuleTagEnabled reports whether a nested CLI module's release also gets
+// its Go module tag: true unless `module_tag: false` is set.
+func (c Config) ModuleTagEnabled() bool { return c.ModuleTag == nil || *c.ModuleTag }
 
 // ManagedDisabled reports an explicit `managed: false`.
 func (s SkillsConfig) ManagedDisabled() bool { return s.Managed != nil && !*s.Managed }

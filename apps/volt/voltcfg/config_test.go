@@ -144,3 +144,22 @@ func TestLoadCITrigger(t *testing.T) {
 		}
 	}
 }
+
+// module_tag is on unless set to false: absent and true both enable it.
+func TestModuleTagDefaultsOn(t *testing.T) {
+	for yml, want := range map[string]bool{"": true, "module_tag: true\n": true, "module_tag: false\n": false} {
+		dir := t.TempDir()
+		if yml != "" {
+			if err := os.WriteFile(filepath.Join(dir, FileName), []byte(yml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.ModuleTagEnabled(); got != want {
+			t.Errorf("%q: ModuleTagEnabled = %v, want %v", yml, got, want)
+		}
+	}
+}

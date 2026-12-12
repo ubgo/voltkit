@@ -4,6 +4,10 @@
 //	library → directory path      version/v0.3.0   (the module proxy resolves no other shape)
 //	CLI     → binary name         notes/v1.4.0     (nothing resolves CLI tags; pick the readable one)
 //	root    → bare version        v1.4.0
+//
+// A CLI that is a Go module of its own below the root is also tagged by its
+// directory path at the same commit, so Go can resolve it (release package,
+// moduletag.go); that second tag is not a stream of its own.
 package relname
 
 import (

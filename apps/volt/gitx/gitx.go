@@ -57,6 +57,14 @@ func CreateTag(dir, tag string) error {
 	return err
 }
 
+// CreateTagAt creates an annotated tag at commit rather than HEAD: a second
+// tag for a release must name the commit the first one does, whatever is
+// checked out when a recovery run (--from-tag) adds it.
+func CreateTagAt(dir, tag, commit string) error {
+	_, err := run(dir, "tag", "-a", tag, "-m", tag, commit)
+	return err
+}
+
 // ErrTagRejected reports a push refused because the ref already exists on the
 // remote — the "someone else won the race" signal the release loop keys on
 // (ADR-R10: the atomic tag push is the only lock).

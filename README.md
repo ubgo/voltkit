@@ -38,6 +38,8 @@ notes/v1.4.0           a CLI at cmd/notes (tag = binary name, folder depth irrel
 pkg/textutil/v0.1.0    a library submodule (tag = directory path — proxy-mandated)
 ```
 
+A CLI whose directory is a Go module of its own below the root gets both: `notes/v1.4.0` for the release, and its directory-path tag at the same commit so `go install <module>@latest` installs it (`module_tag: false` opts out; see [`apps/volt/README.md`](./apps/volt/README.md#go-module-tag-of-a-nested-cli)).
+
 Works identically on a single-CLI repo, a library repo, a monorepo of CLIs, and mixed repos — proven live by the demo fixtures: [volt-demo-cli](https://github.com/ubgo/volt-demo-cli), [volt-demo-lib](https://github.com/ubgo/volt-demo-lib), [volt-demo-clis](https://github.com/ubgo/volt-demo-clis).
 
 ### `.volt.yml` — optional, per released directory
@@ -46,6 +48,7 @@ Works identically on a single-CLI repo, a library repo, a monorepo of CLIs, and 
 binary: mycli                      # default: the directory name
 platforms: [darwin/arm64, linux/amd64, windows/amd64]
 extra_binaries: [../mycli-plugin]  # companion programs packed into the same archive and installed beside it
+module_tag: true                   # default; a CLI with its own go.mod below the root also gets <dir>/vX.Y.Z
 ci_trigger: manual                 # repo root only: manual (default) or push — when the generated ci workflow runs
 ldflags:
   vars:                            # REPLACES the default stamp map

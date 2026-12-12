@@ -2,6 +2,16 @@
 
 All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases before 0.3.3 are described on their GitHub release pages.
 
+## [0.3.5] - 2026-12-12
+
+### Fixed
+
+- `go install <module>@latest` now installs the CLI just released when the CLI's directory is a Go module of its own below the repo root. volt tagged such a release `<binary>/vX.Y.Z` only, which Go never reads: it resolves a nested module by tags named after its directory (`<dir>/vX.Y.Z`). So the go-install channel stayed on whatever module tag had once been made by hand; one repository released its CLI four times while `@latest` kept installing a month-old version. `volt release` of such a CLI now also pushes `<dir>/vX.Y.Z` at the same commit and warms the module proxy for it. Before anything permanent it refuses a module tag that would be wrong (the same version at another commit, or a newer module version that `@latest` would keep picking); `--from-tag <cli tag>` adds a missing module tag at the CLI tag's commit, and `--from-tag <module tag>` is refused with the CLI tag to use. No module tag is made, with a warning, when Go could not use it (a module path that does not end with its directory, or a major version that does not match the path). Pinned by `TestNestedCLIModuleGetsItsModuleTag` and the other tests in `release/moduletag_test.go`.
+
+### Added
+
+- `module_tag` in a CLI directory's `.volt.yml`: on by default; `module_tag: false` keeps the CLI tag only.
+
 ## [0.3.4] - 2026-12-04
 
 ### Fixed
@@ -18,5 +28,6 @@ All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are lis
 
 - `volt build` and `volt release` stamp every binary as a clean build again. Archives used to be written into `dist/` between platform builds, so with `dist/` inside a checkout that does not ignore it, `go build` saw untracked files and stamped every binary after the first with `vcs.modified=true`. Archives and `checksums.txt` are now staged in a temporary directory and moved into `dist/` after the last compile. Pinned by `TestRunKeepsVCSStampClean`.
 
+[0.3.5]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.5
 [0.3.4]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.4
 [0.3.3]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.3

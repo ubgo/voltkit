@@ -40,6 +40,11 @@ platforms: [darwin/arm64, darwin/amd64, linux/amd64, linux/arm64, windows/amd64]
 extra_files: [README.md, LICENSE]    # shipped inside each release archive
 extra_binaries: [../mycli-plugin]    # other `package main` dirs built and packed into the SAME archive,
                                      #   each named after its directory; install scripts install them too
+module_tag: true                     # default true. A CLI whose directory is a Go module of its own
+                                     #   below the repo root also gets the module's tag (<dir>/vX.Y.Z)
+                                     #   at the release commit, so `go install <module>@latest` installs
+                                     #   this release; false = the CLI tag only. See "Go module tag of a
+                                     #   nested CLI" below
 
 ldflags:
   strip: true                        # -s -w (default true; set false for debug symbols)
@@ -224,6 +229,12 @@ git config credential.https://github.com.username alice       # this repository,
 ```
 
 A `GH_ACCOUNT` that gh has no login for is an error, never a silent fallback. A git username gh has no login for falls back to the active account, and the release log says so. **In CI** the generated workflow surfaces a token as `GH_TOKEN` (the automatic `github.token` by default), and `gh` picks it up — volt needs no plumbing of its own.
+
+### Go module tag of a nested CLI
+
+A CLI tag (`mycli/v1.4.0`) is for people and install scripts; Go never reads it. When the CLI's directory has its own `go.mod` below the repo root (say `tools/cmd/mycli`, module `example.com/repo/tools/cmd/mycli`), `go install example.com/repo/tools/cmd/mycli@latest` resolves the newest tag named by that directory, `tools/cmd/mycli/vX.Y.Z`. Without it the go-install channel never moves: it stays on whatever module tag someone once made by hand, however many CLI releases follow.
+
+So `volt release` of such a CLI pushes both tags at the same commit, `mycli/v1.4.0` and `tools/cmd/mycli/v1.4.0`, and warms the module proxy for the module (a warning on failure, an error under `--strict`, as for libraries). The GitHub release stays under the CLI tag; the module tag gets none. Before anything permanent it refuses a module tag that would be wrong: the same version already tagged at another commit, or a newer module version already tagged (which `@latest` would keep installing). `--from-tag <cli tag>` adds a missing module tag at the CLI tag's commit, so an older release can be repaired; `--from-tag <module tag>` is refused with the CLI tag to use instead. No module tag is made, with a warning saying why, when Go could not use it: the module path does not end with its directory, or the version's major does not match the path (`v2+` needs `/v2`). A CLI that is a package of an enclosing module, the repo-root CLI, and a one-segment directory named like its binary (whose CLI tag already is the module tag) get no second tag. `module_tag: false` turns it off.
 
 ### The push check
 

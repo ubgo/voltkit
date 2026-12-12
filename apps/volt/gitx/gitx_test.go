@@ -172,3 +172,20 @@ func TestChangedFilesIncludesUncommitted(t *testing.T) {
 		t.Fatalf("want committed AND uncommitted changes, got %v", files)
 	}
 }
+
+// CreateTagAt names the given commit, not HEAD.
+func TestCreateTagAtNamesTheGivenCommit(t *testing.T) {
+	dir := initRepo(t)
+	first, err := Head(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "commit", "-q", "--allow-empty", "-m", "second")
+	if err := CreateTagAt(dir, "tools/cmd/acme/v0.1.0", first); err != nil {
+		t.Fatal(err)
+	}
+	got, err := TagCommit(dir, "tools/cmd/acme/v0.1.0")
+	if err != nil || got != first {
+		t.Fatalf("tag names %q (%v), want %q", got, err, first)
+	}
+}
