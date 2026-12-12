@@ -18,8 +18,9 @@ import (
 )
 
 // voltVersion/voltCommit are stamped by the release pipeline (see .volt.yml
-// ldflags.vars); "dev" from source builds. Recorded in generated-file headers
-// so a file names the volt that wrote it.
+// ldflags.vars); an unstamped build takes what the toolchain recorded
+// (version.go), else "dev". Recorded in generated-file headers so a file
+// names the volt that wrote it.
 var (
 	voltVersion = "dev"
 	voltCommit  = "unknown"

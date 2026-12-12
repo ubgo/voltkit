@@ -66,8 +66,13 @@ func newUpdateCommand() *cobra.Command {
 // a bare `go build` leaves the ldflags default "dev" — the guard must catch
 // BOTH or `volt update` silently clobbers someone's working tree (found
 // live 2026-08-22: a plain-"dev" binary updated without --force).
+//
+// Since the build-info fallback (version.go) a `go build` or `go install` of
+// an untagged commit reports the toolchain's pseudo-version, and a build
+// from a modified checkout carries "+dirty": both are working-tree builds
+// too. A `go install …@vX` of a release reports the bare tag and is not.
 func isDevBuild(v string) bool {
-	return v == "dev" || strings.Contains(v, "-dev")
+	return v == "dev" || strings.Contains(v, "-dev") || strings.HasSuffix(v, "+dirty") || pseudoVersionRE.MatchString(v)
 }
 
 // latestVoltTag finds the newest volt/* release. The repo-wide

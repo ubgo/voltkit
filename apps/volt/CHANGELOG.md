@@ -2,6 +2,12 @@
 
 All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases before 0.3.3 are described on their GitHub release pages.
 
+## [0.3.6] - 2026-12-12
+
+### Fixed
+
+- `volt --version` of a binary from `go install github.com/ubgo/voltkit/apps/volt@latest` printed `dev (unknown)`: only a release build stamps volt's version, and `go install` stamps nothing. An unstamped build now takes the version and commit the Go toolchain recorded (`runtime/debug.ReadBuildInfo`), so it prints the release it installed (`volt version v0.3.6 (unknown)`; `go install` from a module has no commit to record). A stamped value always wins. Because a build of an untagged commit now reports a pseudo-version, `volt update` treats a pseudo-version or `+dirty` version as a working-tree build, like `dev`, and refuses to replace it without `--force`. Pinned by `TestVersion_GoInstallOfATagPrintsIt`, which serves this module at a made-up version from a local module proxy and installs it with `go install`, `TestFromBuildInfo` and `TestIsDevBuild`.
+
 ## [0.3.5] - 2026-12-12
 
 ### Fixed
@@ -28,6 +34,7 @@ All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are lis
 
 - `volt build` and `volt release` stamp every binary as a clean build again. Archives used to be written into `dist/` between platform builds, so with `dist/` inside a checkout that does not ignore it, `go build` saw untracked files and stamped every binary after the first with `vcs.modified=true`. Archives and `checksums.txt` are now staged in a temporary directory and moved into `dist/` after the last compile. Pinned by `TestRunKeepsVCSStampClean`.
 
+[0.3.6]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.6
 [0.3.5]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.5
 [0.3.4]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.4
 [0.3.3]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.3

@@ -46,7 +46,7 @@ task dev -- version           # run the reference binary from source
 task install     # build the WORKING TREE into $GOPATH/bin/volt
 ```
 
-Dev builds are stamped `v0.0.0-dev.<sha>[.dirty]` so `volt --version` always tells you which code is running and a dev build can never be mistaken for a release. Test against the demo fixtures ([volt-demo-cli](https://github.com/ubgo/volt-demo-cli), [volt-demo-lib](https://github.com/ubgo/volt-demo-lib), [volt-demo-clis](https://github.com/ubgo/volt-demo-clis)):
+Dev builds are stamped `v0.0.0-dev.<sha>[.dirty]` so `volt --version` always tells you which code is running and a dev build can never be mistaken for a release. A build with no stamp falls back to what the Go toolchain recorded (`runtime/debug.ReadBuildInfo`): `go install github.com/ubgo/voltkit/apps/volt@latest` prints the release it installed, a pseudo-version or `+dirty` build counts as a dev build for `volt update`, and a plain `go build` in a workspace still prints `dev` with the checkout's commit. Test against the demo fixtures ([volt-demo-cli](https://github.com/ubgo/volt-demo-cli), [volt-demo-lib](https://github.com/ubgo/volt-demo-lib), [volt-demo-clis](https://github.com/ubgo/volt-demo-clis)):
 
 ```sh
 volt ci
