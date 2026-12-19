@@ -2,6 +2,12 @@
 
 All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases before 0.3.3 are described on their GitHub release pages.
 
+## [0.3.7] - 2026-12-19
+
+### Added
+
+- `release_repo: owner/name` in a CLI directory's `.volt.yml`: publish the release to another repository than the one the code is in. The use case is a CLI whose source is private but which anyone should be able to install with `curl | sh` or `brew install`. Until now volt published to the source repository only, and the documented route, a `post_release` hook copying the release elsewhere, could not fix the generated install scripts or the Homebrew formula: both pointed at the private repository and failed for everyone without access to it. With `release_repo` set, `volt release` still pushes the tag to `origin`, then creates the same tag in the release repository (at the head of its default branch) and the GitHub release there, with every `gh release` call naming that repository; the push check runs against the release repository and also refuses one with no commit, before anything is tagged; the formula's homepage and download URLs name it; `volt gen install` writes scripts that list tags in, download from and print their `curl | sh` line for it; `volt status` and `volt doctor` report a newest tag with no release there and the `--from-tag` command that finishes it. Unset, nothing changes. Pinned by `TestReleaseRepoReachesTargetAndFormula`, `TestGH_ReleaseRepoCreatesTagThenRelease`, `TestGenInstallUsesReleaseRepo`, `TestPublishTargetPreflightChecksReleaseRepo` and the other `release_repo` tests, and proven live by `task e2e:release-repo`, which releases from a throwaway private repository to a throwaway public one, installs through the generated `install.sh` and checks every formula URL and checksum while logged out, then deletes the repositories.
+
 ## [0.3.6] - 2026-12-12
 
 ### Fixed
@@ -34,6 +40,7 @@ All notable changes to the `volt` tool (`apps/volt`, tags `volt/vX.Y.Z`) are lis
 
 - `volt build` and `volt release` stamp every binary as a clean build again. Archives used to be written into `dist/` between platform builds, so with `dist/` inside a checkout that does not ignore it, `go build` saw untracked files and stamped every binary after the first with `vcs.modified=true`. Archives and `checksums.txt` are now staged in a temporary directory and moved into `dist/` after the last compile. Pinned by `TestRunKeepsVCSStampClean`.
 
+[0.3.7]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.7
 [0.3.6]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.6
 [0.3.5]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.5
 [0.3.4]: https://github.com/ubgo/voltkit/releases/tag/volt/v0.3.4

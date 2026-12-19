@@ -4,12 +4,15 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/ubgo/voltkit/apps/volt/forge"
 	"github.com/ubgo/voltkit/apps/volt/gitx"
+	"github.com/ubgo/voltkit/apps/volt/streams"
 
 	"github.com/spf13/cobra"
 )
@@ -55,6 +58,14 @@ func newDoctorCommand() *cobra.Command {
 			for _, c := range f.Doctor() {
 				check(c.OK, c.Good, c.Bad)
 			}
+			// Streams published to a separate release_repo: that
+			// repository must take a tag, the publishing account must be
+			// able to write it, and the newest release must be there.
+			if list, err := streams.Discover("."); err == nil {
+				for _, c := range releaseRepoChecks(f, list) {
+					check(c.OK, c.Good, c.Bad)
+				}
+			}
 
 			// A Go version literal in a workflow drifts from go.mod (spec,
 			// "Soft conventions").
@@ -74,6 +85,40 @@ func newDoctorCommand() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// releaseRepoChecks probes each distinct release_repo once, and each
+// stream's newest release in it. Read-only, like every doctor probe.
+func releaseRepoChecks(f forge.Forge, list []streams.Stream) []forge.Check {
+	var checks []forge.Check
+	seen := map[string]bool{}
+	for _, s := range list {
+		if s.ReleaseRepo == "" {
+			continue
+		}
+		repo := forge.Repo(s.ReleaseRepo)
+		if !seen[s.ReleaseRepo] {
+			seen[s.ReleaseRepo] = true
+			if rc, ok := f.(forge.ReleaseRepoChecker); ok {
+				err := rc.CheckReleaseRepo(".", repo)
+				checks = append(checks, forge.Check{OK: err == nil, Good: fmt.Sprintf("release_repo %s can take release tags", repo), Bad: fmt.Sprint(err)})
+			}
+			if pc, ok := f.(forge.PublishChecker); ok {
+				err := pc.CheckPublish(".", repo, io.Discard)
+				checks = append(checks, forge.Check{OK: err == nil, Good: fmt.Sprintf("release_repo %s is writable by the publishing account", repo), Bad: fmt.Sprint(err)})
+			}
+		}
+		if s.LastVersion == "" {
+			continue
+		}
+		tag := s.Prefix + s.LastVersion
+		checks = append(checks, forge.Check{
+			OK:   f.Publisher(".", repo).ReleaseExists(tag),
+			Good: fmt.Sprintf("%s is published in %s", tag, repo),
+			Bad:  fmt.Sprintf("%s has no release in %s — finish it with volt release --from-tag %s", tag, repo, tag),
+		})
+	}
+	return checks
 }
 
 // pinnedGoVersions finds `go-version:` literals in workflow files — the

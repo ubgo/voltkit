@@ -148,6 +148,11 @@ tasks:
       - rm -rf {{.BIN_DIR}}
       - find . -name cover.out -delete
 
+  e2e:release-repo:
+    desc: "Live test of release_repo against GitHub: private source, public releases, curl | sh and brew URLs checked logged out; throwaway repos deleted at exit (E2E_GH_ACCOUNT=<gh login>)"
+    cmds:
+      - bash scripts/e2e-release-repo.sh
+
   names:check:
     desc: Fail if a tracked file or commit message holds a private name (list read from ~/.config/names-guard/terms.txt, never stored here)
     cmds:

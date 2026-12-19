@@ -49,6 +49,8 @@ binary: mycli                      # default: the directory name
 platforms: [darwin/arm64, linux/amd64, windows/amd64]
 extra_binaries: [../mycli-plugin]  # companion programs packed into the same archive and installed beside it
 module_tag: true                   # default; a CLI with its own go.mod below the root also gets <dir>/vX.Y.Z
+release_repo: acme/widgets-cli     # publish releases, install scripts and the brew formula to another
+                                   # repo (private source, public downloads); default: this repo
 ci_trigger: manual                 # repo root only: manual (default) or push — when the generated ci workflow runs
 ldflags:
   vars:                            # REPLACES the default stamp map
@@ -61,7 +63,7 @@ internal: true                     # never released: hidden from status, refused
                                    # release — for workspace-local plumbing modules
 hooks:                             # your own scripts around the release
   pre_release: ./scripts/gate.sh   #   before the tag — non-zero aborts, nothing created
-  post_release: ./scripts/notify.sh#   after publish+verify — promote, announce, mirror
+  post_release: ./scripts/notify.sh#   after publish+verify — announce, mirror
 ```
 
 Everything volt can detect — kind (CLI vs library via `go list`), module path, binary name — is detected, never configured. Full schema and design: [`apps/volt/README.md`](./apps/volt/README.md).

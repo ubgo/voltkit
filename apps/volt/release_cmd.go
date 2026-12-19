@@ -42,7 +42,12 @@ repository. That account is, in order: GH_TOKEN (or GITHUB_TOKEN); the gh
 login named by GH_ACCOUNT; the gh login named by git config
 credential.https://github.com.username; gh's active account.
 
-  GH_ACCOUNT=<login> volt release ./cmd/notes --bump patch`,
+  GH_ACCOUNT=<login> volt release ./cmd/notes --bump patch
+
+With release_repo: owner/name in the directory's .volt.yml (private source,
+public downloads), the GitHub release and a tag of the same name go to that
+repository, the account must be able to write it, and the tag is still
+pushed to origin as well.`,
 		Args: cobra.RangeArgs(0, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o := release.Options{
@@ -85,16 +90,9 @@ credential.https://github.com.username; gh's active account.
 			if err != nil {
 				return err
 			}
-			o.Publisher = f.Publisher(".")
-			repo := f.RepoOf(".")
-			o.Repo = repo.String()
-			if repo != "" {
-				o.ChangelogURL = f.FileURL(repo, changelog.FileName)
-			}
-			// Check the publishing credential before anything permanent;
-			// a snapshot publishes nothing, so it needs no check.
-			if c, ok := f.(forge.PublishChecker); ok && repo != "" && !snapshot {
-				o.Preflight = func(log io.Writer) error { return c.CheckPublish(".", repo, log) }
+			source := f.RepoOf(".")
+			o.Target = func(releaseRepo string) release.Target {
+				return publishTarget(f, source, forge.Repo(releaseRepo), snapshot)
 			}
 			// Brew config travels from the released directory's .volt.yml.
 			if o.Dir != "" {
@@ -115,4 +113,39 @@ credential.https://github.com.username; gh's active account.
 	cmd.Flags().BoolVar(&strict, "strict", false, "skipped channels and proxy warm-up failures become errors")
 	cmd.Flags().StringVar(&bump, "bump", "", "compute the next version from the stream's newest tag: patch, minor or major")
 	return cmd
+}
+
+// publishTarget is where a release publishes: the source repository, or the
+// released directory's release_repo when it names another one. With a
+// release repository the generated notes carry no CHANGELOG link, since the
+// CHANGELOG lives in the source repository, which the release's readers
+// may not be able to open. The credential check (and, for a separate
+// release repository, the check that it can take a tag) runs against the
+// repository the release is written to.
+func publishTarget(f forge.Forge, source, releaseRepo forge.Repo, snapshot bool) release.Target {
+	if releaseRepo == source {
+		releaseRepo = ""
+	}
+	dest := source
+	if releaseRepo != "" {
+		dest = releaseRepo
+	}
+	t := release.Target{Publisher: f.Publisher(".", releaseRepo), Repo: dest.String()}
+	if releaseRepo == "" && source != "" {
+		t.ChangelogURL = f.FileURL(source, changelog.FileName)
+	}
+	// A snapshot publishes nothing, so it needs no check.
+	c, ok := f.(forge.PublishChecker)
+	if !ok || dest == "" || snapshot {
+		return t
+	}
+	t.Preflight = func(log io.Writer) error {
+		if rc, ok := f.(forge.ReleaseRepoChecker); ok && releaseRepo != "" {
+			if err := rc.CheckReleaseRepo(".", releaseRepo); err != nil {
+				return err
+			}
+		}
+		return c.CheckPublish(".", dest, log)
+	}
+	return t
 }

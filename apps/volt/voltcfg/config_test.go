@@ -163,3 +163,31 @@ func TestModuleTagDefaultsOn(t *testing.T) {
 		}
 	}
 }
+
+// release_repo: unset is the source repository; owner/name (and a nested
+// GitLab path) is accepted; shapes that would put a wrong repository into
+// download URLs are refused when the file loads, before any release.
+func TestLoadReleaseRepo(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Load(dir)
+	if err != nil || c.ReleaseRepo != "" {
+		t.Fatalf("unset release_repo = %q, %v; want empty", c.ReleaseRepo, err)
+	}
+	for _, good := range []string{"acme/widgets-cli", "group/sub/widgets"} {
+		if err := os.WriteFile(filepath.Join(dir, FileName), []byte("release_repo: "+good+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(dir)
+		if err != nil || c.ReleaseRepo != good {
+			t.Fatalf("release_repo %q = %q, %v", good, c.ReleaseRepo, err)
+		}
+	}
+	for _, bad := range []string{"widgets", "https://github.com/acme/widgets", "git@github.com:acme/widgets", "acme/widgets.git", "acme//widgets", "/acme/widgets", "acme/widgets/"} {
+		if err := os.WriteFile(filepath.Join(dir, FileName), []byte("release_repo: "+bad+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(dir); err == nil {
+			t.Errorf("release_repo %q must be refused", bad)
+		}
+	}
+}

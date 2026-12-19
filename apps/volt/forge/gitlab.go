@@ -65,7 +65,9 @@ func (g GitLab) RepoOf(dir string) Repo {
 }
 
 // Publisher implements Forge — the glab-CLI release driver (FG-D1).
-func (GitLab) Publisher(dir string) Publisher { return glabPublisher{dir: dir} }
+func (GitLab) Publisher(dir string, repo Repo) Publisher {
+	return glabPublisher{dir: dir, repo: repo.String()}
+}
 
 // AssetURL implements Forge: the release permanent-link shape (FG-D7) —
 // stable per tag+filename, redirects without auth on public projects, and
@@ -126,9 +128,17 @@ func (GitLab) Doctor() []Check {
 // publish/ as the gh driver only — NEW forge drivers belong in forge/.
 type glabPublisher struct {
 	dir string // repo directory glab runs in (it infers the project from the remote)
+	// repo is the release project when it is not dir's own (release_repo);
+	// every call then names it with --repo, and a release is created with
+	// --ref set to that project's default branch so glab makes the missing
+	// tag there (the project holds no source to tag).
+	repo string
 }
 
 func (p glabPublisher) run(args ...string) (string, error) {
+	if p.repo != "" {
+		args = append(args, "--repo", p.repo)
+	}
 	cmd := exec.Command("glab", args...)
 	cmd.Dir = p.dir
 	var out, errb bytes.Buffer
@@ -163,9 +173,34 @@ func (p glabPublisher) CreateOrUpdate(tag, title, notesFile string, assets []str
 		return nil
 	}
 	args := []string{"release", "create", tag, "--name", title, "--notes-file", notesFile}
+	if p.repo != "" {
+		branch, err := p.defaultBranch()
+		if err != nil {
+			return err
+		}
+		args = append(args, "--ref", branch)
+	}
 	args = append(args, assets...)
 	_, err := p.run(args...)
 	return err
+}
+
+// defaultBranch reads the release project's default branch, the ref a
+// release in a separate release project is tagged at.
+func (p glabPublisher) defaultBranch() (string, error) {
+	cmd := exec.Command("glab", "repo", "view", p.repo, "--output", "json")
+	cmd.Dir = p.dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("read release project %s: %w", p.repo, err)
+	}
+	var v struct {
+		Branch string `json:"default_branch"`
+	}
+	if err := json.Unmarshal(out, &v); err != nil || v.Branch == "" {
+		return "", fmt.Errorf("release project %s reports no default branch — push a commit (a README) first", p.repo)
+	}
+	return v.Branch, nil
 }
 
 func (p glabPublisher) FetchBody(tag string) (string, error) {

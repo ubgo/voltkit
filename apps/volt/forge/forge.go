@@ -61,10 +61,12 @@ type Forge interface {
 	// "" when the directory has no resolvable remote on this forge.
 	RepoOf(dir string) Repo
 
-	// Publisher returns the release-publishing driver for dir. The
+	// Publisher returns the release-publishing driver for dir. repo is the
+	// release repository when it is not the repository of dir (.volt.yml's
+	// release_repo); "" publishes to dir's own repository. The
 	// publish.Publisher interface stays in package publish so the release
 	// orchestrator and its fakes never import forge.
-	Publisher(dir string) Publisher
+	Publisher(dir string, repo Repo) Publisher
 
 	// AssetURL is the direct download URL for one released asset — the
 	// shape install scripts, self-update and skills fetching depend on.
@@ -109,6 +111,14 @@ type PublishChecker interface {
 	// publishing to repo from dir would be refused, and logs the identity
 	// that will publish when it would not.
 	CheckPublish(dir string, repo Repo, log io.Writer) error
+}
+
+// ReleaseRepoChecker is implemented by a forge that can tell, before
+// anything permanent, whether a separate release repository (.volt.yml's
+// release_repo) can take a release: it must exist and have a commit for the
+// release's tag to name. Optional, like PublishChecker.
+type ReleaseRepoChecker interface {
+	CheckReleaseRepo(dir string, repo Repo) error
 }
 
 // Publisher mirrors publish.Publisher so this package does not import
