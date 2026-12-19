@@ -57,7 +57,7 @@ overwrites. Files volt never touches: CHANGELOG.md, README.md, .volt.yml.
 				return fmt.Errorf("cannot derive the repo (owner/name) — run inside a repo with an origin remote and forge auth configured (GitHub: gh authenticated)")
 			}
 			if len(args) == 1 && args[0] == "skills" {
-				return genSkills(cmd, cfg, f, repo, force)
+				return genSkills(cmd, cfg, f, releaseRepoOr(cfg, repo), force)
 			}
 			if len(args) >= 1 && args[0] == "install" {
 				if len(args) != 2 {
@@ -75,7 +75,7 @@ overwrites. Files volt never touches: CHANGELOG.md, README.md, .volt.yml.
 			if k, err := detect.Dir("."); err == nil && k == detect.KindCLI {
 				rootIsCLI = true
 			}
-			v := forgeVars(f, forge.Repo(repo), cfg.Binary)
+			v := forgeVars(f, forge.Repo(releaseRepoOr(cfg, repo)), cfg.Binary)
 			v.ExtraBinaries = extraBinaryNames(".", cfg)
 			v.CITrigger = cfg.CITrigger
 			refused, err := writeGenerated(cmd, append(append([]genfiles.File{}, f.CIFiles()...), genfiles.InstallScripts...), v, rootIsCLI, force)
@@ -84,6 +84,9 @@ overwrites. Files volt never touches: CHANGELOG.md, README.md, .volt.yml.
 			}
 			if refused > 0 {
 				return fmt.Errorf("%d file(s) refused — review the diffs above", refused)
+			}
+			if rootIsCLI {
+				noteReleaseRepo(cmd, cfg)
 			}
 			return nil
 		},
@@ -161,7 +164,7 @@ func genInstall(cmd *cobra.Command, f forge.Forge, repo, dir string, force bool)
 	if err != nil {
 		return err
 	}
-	v := forgeVars(f, forge.Repo(repo), cfg.Binary)
+	v := forgeVars(f, forge.Repo(releaseRepoOr(cfg, repo)), cfg.Binary)
 	v.TagPrefix = prefix
 	v.ExtraBinaries = extraBinaryNames(dir, cfg)
 	v.Regenerate = "volt gen install " + filepath.ToSlash(rel)
@@ -172,7 +175,30 @@ func genInstall(cmd *cobra.Command, f forge.Forge, repo, dir string, force bool)
 	if refused > 0 {
 		return fmt.Errorf("%d file(s) refused — review the diffs above", refused)
 	}
+	noteReleaseRepo(cmd, cfg)
 	return nil
+}
+
+// releaseRepoOr is the repository a CLI's downloads come from: its
+// .volt.yml release_repo, else the source repository. Install scripts and
+// the skills wiring point at it, because that is where volt release puts
+// the release, its tags and its assets.
+func releaseRepoOr(cfg voltcfg.Config, source string) string {
+	if cfg.ReleaseRepo != "" {
+		return cfg.ReleaseRepo
+	}
+	return source
+}
+
+// noteReleaseRepo tells the person where the scripts belong when the
+// release repository is not this one: each script prints its own
+// raw-content URL in that repository as the "curl | sh" line, so they must
+// be committed there to be fetchable by people without access here.
+func noteReleaseRepo(cmd *cobra.Command, cfg voltcfg.Config) {
+	if cfg.ReleaseRepo == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "release_repo is %s: the scripts download from it and their curl | sh URL points at it — commit install.sh and install.ps1 to %s\n", cfg.ReleaseRepo, cfg.ReleaseRepo)
 }
 
 // genSkills implements `volt gen skills`: the guarded wiring file, the

@@ -54,6 +54,17 @@ type Config struct {
 	// apart from an explicit false. Ignored for a library, the repo root,
 	// and a CLI directory with no go.mod of its own.
 	ModuleTag *bool `yaml:"module_tag"`
+	// ReleaseRepo names the repository ("owner/name") the release is
+	// published to, when that is not the repository the code lives in. For
+	// a CLI whose source is private and whose downloads are public: the
+	// GitHub release (and its tag), the install scripts' download and
+	// script URLs, and the Homebrew formula's URLs all use this repository,
+	// so a user who cannot see the source can still install. The release
+	// tag is still pushed to the source repository too, which keeps the
+	// commit a version was built from and the stream's version history
+	// there. Empty: the source repository, as before. Meaningful in the
+	// released directory's .volt.yml.
+	ReleaseRepo string `yaml:"release_repo"`
 
 	LDFlags LDFlags `yaml:"ldflags"`
 
@@ -70,9 +81,10 @@ type Config struct {
 
 	// Hooks are project-owned scripts volt release executes at fixed points.
 	// This is the escape hatch that keeps volt's surface flat: anything
-	// custom — promoting a release to a public repo, notifications, mirrors
-	// — is a script the project writes, never a volt feature (decided
-	// 2026-08-22, superseding the split-repo publishing design).
+	// custom — notifications, mirrors — is a script the project writes.
+	// Publishing to a separate public repository was one of these until
+	// 2026-12-19; it is ReleaseRepo now, because a hook could copy the
+	// release but not point the install scripts or the brew formula at it.
 	Hooks HooksConfig `yaml:"hooks"`
 
 	// Skills configures the skills directory (SKILLCMD_SPEC). Zero value:
@@ -221,8 +233,41 @@ func Load(dir string) (Config, error) {
 	default:
 		return c, fmt.Errorf("%s: ci_trigger %q is not valid — use \"manual\" (default) or \"push\"", FileName, c.CITrigger)
 	}
+	if err := ValidateRepo(c.ReleaseRepo); err != nil {
+		return c, fmt.Errorf("%s in %s: release_repo: %w", FileName, dir, err)
+	}
 	c.ApplyDefaults(dir)
 	return c, nil
+}
+
+// ValidateRepo checks an "owner/name" repository identity as written in
+// .volt.yml. Empty is valid (the setting is unset). A URL, a trailing .git
+// or a bare name is refused: each would be pasted into download URLs and
+// publish to, or point installers at, a repository that does not exist.
+// More than one slash is allowed because GitLab groups nest.
+func ValidateRepo(repo string) error {
+	if repo == "" {
+		return nil
+	}
+	bad := func(why string) error {
+		return fmt.Errorf("%q %s — write it as owner/name, e.g. acme/widgets-cli", repo, why)
+	}
+	switch {
+	case strings.Contains(repo, "://") || strings.HasPrefix(repo, "git@"):
+		return bad("is a URL")
+	case strings.HasSuffix(repo, ".git"):
+		return bad("ends in .git")
+	case strings.ContainsAny(repo, " \t\n:"):
+		return bad("contains a space or a colon")
+	case !strings.Contains(repo, "/"):
+		return bad("has no owner")
+	}
+	for _, part := range strings.Split(repo, "/") {
+		if part == "" {
+			return bad("has an empty part")
+		}
+	}
+	return nil
 }
 
 // ApplyDefaults fills every unset field so callers never branch on "was this

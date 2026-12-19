@@ -66,12 +66,29 @@ type Options struct {
 	// WarmProxy and PushFormula default to the real implementations in
 	// NewDefaultHooks; tests substitute fakes. Nil WarmProxy disables the
 	// proxy step entirely.
-	WarmProxy    func(module, version string) error
-	PushFormula  func(tap, binary, formula, message string) error
-	Repo         string    // "owner/name" for the brew formula; "" is tolerated
+	WarmProxy   func(module, version string) error
+	PushFormula func(tap, binary, formula, message string) error
+	// Target, when set, is asked for the publish target once the released
+	// directory's .volt.yml is loaded (so also on --from-tag, where the
+	// directory is known only after the tag is resolved), with that file's
+	// release_repo ("" = the source repository). What it returns replaces
+	// Publisher, Preflight, Repo and ChangelogURL. Nil keeps those fields as
+	// given (tests with a fake publisher).
+	Target       func(releaseRepo string) Target
+	Repo         string    // "owner/name" releases are published to, for the brew formula; "" is tolerated
 	ChangelogURL string    // forge-built link to CHANGELOG.md for generated notes; "" omits it
 	DistDir      string    // override for tests; empty → ./dist
 	Log          io.Writer // progress lines; nil → io.Discard
+}
+
+// Target is where one release publishes: the publisher, its credential
+// check, the release repository's "owner/name" (download URLs in the brew
+// formula) and the CHANGELOG link for generated notes.
+type Target struct {
+	Publisher    publish.Publisher
+	Preflight    func(log io.Writer) error
+	Repo         string
+	ChangelogURL string
 }
 
 // Result is what a release produced.
@@ -124,6 +141,16 @@ func Run(o Options) (Result, error) {
 	// formula push with no warning, 2026-08-22).
 	if o.Brew == (publish.BrewConfig{}) {
 		o.Brew = publish.BrewConfig(cfg.Brew)
+	}
+	// The publish target rides the same file, for the same reason: on
+	// --from-tag only this point knows which directory's release_repo
+	// applies. A snapshot publishes nothing and needs none.
+	if o.Target != nil && !o.Snapshot {
+		t := o.Target(cfg.ReleaseRepo)
+		o.Publisher, o.Preflight, o.Repo, o.ChangelogURL = t.Publisher, t.Preflight, t.Repo, t.ChangelogURL
+		if cfg.ReleaseRepo != "" {
+			_, _ = fmt.Fprintf(log, "release_repo: publishing to %s; the tag is also pushed to %s\n", cfg.ReleaseRepo, Remote)
+		}
 	}
 	if res.Kind == "" {
 		res.Kind, err = detect.Dir(absDir)

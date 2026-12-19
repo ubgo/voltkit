@@ -171,7 +171,7 @@ func TestGitHubRepoOfParsesUnpushedRemote(t *testing.T) {
 // the typed function value is the compile-time assertion; the run pins
 // non-nil.
 func TestGitHubPublisherIsTheGHDriver(t *testing.T) {
-	get := func(g GitHub) Publisher { return g.Publisher(".") }
+	get := func(g GitHub) Publisher { return g.Publisher(".", "") }
 	if get(GitHub{}) == nil {
 		t.Fatal("Publisher must never be nil")
 	}
@@ -229,7 +229,7 @@ func TestDoctorChecksNameTheirFix(t *testing.T) {
 // Publishers from both forges satisfy the seam interface and are never nil.
 func TestPublishersNonNil(t *testing.T) {
 	for _, f := range []Forge{GitHub{}, GitLab{}} {
-		if f.Publisher(".") == nil {
+		if f.Publisher(".", "") == nil {
 			t.Fatalf("%s: nil publisher", f.Name())
 		}
 	}

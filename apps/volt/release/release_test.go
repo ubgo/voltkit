@@ -805,3 +805,59 @@ func assertNoTags(t *testing.T, root string) {
 		t.Fatalf("a refused release must push nothing, got %q", remote)
 	}
 }
+
+// release_repo in the released directory's .volt.yml reaches the publish
+// target on the human path AND on --from-tag (where the directory is known
+// only after the tag is resolved, the brew-channel incident's shape). The
+// tag is still pushed to the source repository, and the Homebrew formula's
+// homepage and download URLs name the release repository.
+func TestReleaseRepoReachesTargetAndFormula(t *testing.T) {
+	root := repo(t)
+	yml := filepath.Join(root, "cmd/notes/.volt.yml")
+	raw, err := os.ReadFile(yml)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(yml, append(raw, []byte("release_repo: acme/notes-cli\nbrew:\n  tap: acme/homebrew-tap\n")...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, root, "add", ".")
+	mustGit(t, root, "commit", "-q", "-m", "release repo")
+	dist := filepath.Join(t.TempDir(), "dist")
+	for _, o := range []Options{
+		{Root: root, Dir: "cmd/notes", Version: "v1.4.0"},
+		{Root: root, FromTag: "notes/v1.4.0", SkipTests: true},
+	} {
+		var asked []string
+		var formula string
+		pub := newFakePub()
+		o.DistDir = dist
+		o.Publisher = newFakePub() // must be replaced by the target's
+		o.Target = func(releaseRepo string) Target {
+			asked = append(asked, releaseRepo)
+			return Target{Publisher: pub, Repo: releaseRepo}
+		}
+		o.PushFormula = func(tap, binary, f, message string) error { formula = f; return nil }
+		if _, err := Run(o); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) != 1 || asked[0] != "acme/notes-cli" {
+			t.Fatalf("Target asked with %v, want [acme/notes-cli] (from-tag=%q)", asked, o.FromTag)
+		}
+		if _, ok := pub.bodies["notes/v1.4.0"]; !ok {
+			t.Fatalf("the release must go through the target's publisher (from-tag=%q)", o.FromTag)
+		}
+		for _, want := range []string{
+			`homepage "https://github.com/acme/notes-cli"`,
+			"https://github.com/acme/notes-cli/releases/download/notes/v1.4.0/notes_v1.4.0_",
+		} {
+			if !strings.Contains(formula, want) {
+				t.Fatalf("formula lacks %q:\n%s", want, formula)
+			}
+		}
+	}
+	remote, _ := exec.Command("git", "-C", root, "ls-remote", "--tags", "origin").Output()
+	if !strings.Contains(string(remote), "refs/tags/notes/v1.4.0") {
+		t.Fatalf("the tag must still be pushed to the source repository: %q", remote)
+	}
+}

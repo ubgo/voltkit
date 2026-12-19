@@ -60,7 +60,25 @@ func (g GitHub) RepoOf(dir string) Repo {
 // Publisher implements Forge — the gh-CLI release driver. Returned as the
 // neutral forge.Publisher; publish.GH also satisfies publish.Publisher, so
 // release code keeps its own interface and fakes untouched.
-func (GitHub) Publisher(dir string) Publisher { return publish.GH{Dir: dir} }
+func (GitHub) Publisher(dir string, repo Repo) Publisher {
+	return publish.GH{Dir: dir, Repo: repo.String()}
+}
+
+// CheckReleaseRepo implements ReleaseRepoChecker. The release's tag is
+// created in the release repository at the head of its default branch, so a
+// repository with no commit (created without a README) cannot take one.
+// Found here, before the tag is pushed to the source repository, rather
+// than after it.
+func (GitHub) CheckReleaseRepo(dir string, repo Repo) error {
+	branch, err := ghcli.Run(dir, nil, "api", "repos/"+repo.String(), "--jq", ".default_branch")
+	if err != nil {
+		return fmt.Errorf("release_repo %s cannot be read on GitHub (%v) — create it, or fix release_repo in .volt.yml; nothing was tagged", repo, err)
+	}
+	if _, err := ghcli.Run(dir, nil, "api", "repos/"+repo.String()+"/commits/"+branch, "--jq", ".sha"); err != nil {
+		return fmt.Errorf("release_repo %s has no commit on its default branch %q for the release tag to name — push one (a README) first; nothing was tagged", repo, branch)
+	}
+	return nil
+}
 
 // AssetURL implements Forge: the browser-download shape, which is an
 // unauthenticated redirect with NO API rate limit — the reason install

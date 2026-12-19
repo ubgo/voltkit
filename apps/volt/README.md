@@ -45,6 +45,11 @@ module_tag: true                     # default true. A CLI whose directory is a 
                                      #   at the release commit, so `go install <module>@latest` installs
                                      #   this release; false = the CLI tag only. See "Go module tag of a
                                      #   nested CLI" below
+release_repo: acme/widgets-cli       # default: the repo the code is in. Another repo the release
+                                     #   is published to (private source, public downloads): the
+                                     #   GitHub release and its tag, `volt gen install` URLs and the
+                                     #   brew formula all point there. See "Private source, public
+                                     #   releases" below
 
 ldflags:
   strip: true                        # -s -w (default true; set false for debug symbols)
@@ -69,8 +74,8 @@ internal: true                       # never released: hidden from status, refus
 hooks:                               # project-owned scripts around the release
   pre_release: ./scripts/gate.sh     #   your own gate — runs before the tag; failure
                                      #   aborts with nothing created
-  post_release: ./scripts/promote.sh #   after publish+verify — promote to a public
-                                     #   repo, notify, mirror; failure cannot un-release.
+  post_release: ./scripts/notify.sh  #   after publish+verify — notify, mirror;
+                                     #   failure cannot un-release.
                                      #   Repo-root cwd; context via VOLT_TAG, VOLT_VERSION,
                                      #   VOLT_DIR, VOLT_BINARY, VOLT_KIND, VOLT_DIST.
                                      #   --snapshot runs neither; --from-tag runs post only
@@ -235,6 +240,30 @@ A `GH_ACCOUNT` that gh has no login for is an error, never a silent fallback. A 
 A CLI tag (`mycli/v1.4.0`) is for people and install scripts; Go never reads it. When the CLI's directory has its own `go.mod` below the repo root (say `tools/cmd/mycli`, module `example.com/repo/tools/cmd/mycli`), `go install example.com/repo/tools/cmd/mycli@latest` resolves the newest tag named by that directory, `tools/cmd/mycli/vX.Y.Z`. Without it the go-install channel never moves: it stays on whatever module tag someone once made by hand, however many CLI releases follow.
 
 So `volt release` of such a CLI pushes both tags at the same commit, `mycli/v1.4.0` and `tools/cmd/mycli/v1.4.0`, and warms the module proxy for the module (a warning on failure, an error under `--strict`, as for libraries). The GitHub release stays under the CLI tag; the module tag gets none. Before anything permanent it refuses a module tag that would be wrong: the same version already tagged at another commit, or a newer module version already tagged (which `@latest` would keep installing). `--from-tag <cli tag>` adds a missing module tag at the CLI tag's commit, so an older release can be repaired; `--from-tag <module tag>` is refused with the CLI tag to use instead. No module tag is made, with a warning saying why, when Go could not use it: the module path does not end with its directory, or the version's major does not match the path (`v2+` needs `/v2`). A CLI that is a package of an enclosing module, the repo-root CLI, and a one-segment directory named like its binary (whose CLI tag already is the module tag) get no second tag. `module_tag: false` turns it off.
+
+### Private source, public releases (`release_repo`)
+
+A CLI whose code is private can still be installed by anyone: set `release_repo` in the CLI directory's `.volt.yml` to a public repository that holds only the releases.
+
+```yaml
+# cmd/widgets/.volt.yml in the private acme/widgets repository
+binary: widgets
+release_repo: acme/widgets-cli       # public; created with one commit (a README)
+brew:
+  tap: acme/homebrew-tap
+```
+
+`volt release cmd/widgets --bump patch` then:
+
+- pushes the tag `widgets/vX.Y.Z` to `origin` as always (and the module tag of a nested CLI module), so the source repository keeps the commit each version was built from, and `volt status` and `--bump` keep reading versions from it;
+- creates a tag of the same name in `acme/widgets-cli`, at the head of its default branch (it has no source to tag), and the GitHub release there, with `gh release create --verify-tag --repo acme/widgets-cli`; every `gh release` call names the release repository;
+- checks first, with nothing tagged, that the release repository exists and has a commit, and that the publishing account can push to it (the push check below, against the release repository);
+- writes a Homebrew formula whose `homepage` and download URLs are in `acme/widgets-cli`;
+- leaves the CHANGELOG link out of generated release notes, since the CHANGELOG is in the private repository (a `## [X.Y.Z]` section, when present, is still used as the notes).
+
+`volt gen install cmd/widgets` writes `install.sh` and `install.ps1` that list tags in, download from, and print their own `curl | sh` line for `acme/widgets-cli`. Commit them to `acme/widgets-cli` (the command says so): that is where their raw URL points and where people without access to the source can fetch them. `volt status` and `volt doctor` ask the release repository whether each such stream's newest tag has its release there, and name `volt release --from-tag <tag>` when one is missing. A re-run (`--from-tag`) reuses the tag already in the release repository.
+
+From CI, the token must be able to write the release repository: the workflow's automatic token can write only its own repository, so pass a token with access to both as `GH_TOKEN`. GitLab is supported the same way (`--repo` on every `glab` call, the release created with `--ref` set to the release project's default branch) but has not been run live. Proven live by `task e2e:release-repo` (`scripts/e2e-release-repo.sh`): it creates a throwaway private source repository, a public release repository and a public tap, releases twice, installs with `curl | sh` and checks every formula URL and checksum while logged out, then deletes all three.
 
 ### The push check
 

@@ -33,6 +33,13 @@ type Stream struct {
 	LastVersion  string      `json:"last"`          // newest released version, "" when unreleased
 	CommitsAhead int         `json:"commits_ahead"` // commits touching Dir since LastVersion's tag; 0 when unreleased or current
 	Suggested    string      `json:"suggested"`     // next patch version when CommitsAhead > 0
+	// ReleaseRepo is the directory's .volt.yml release_repo: where its
+	// releases are published when that is not the source repository.
+	ReleaseRepo string `json:"release_repo,omitempty"`
+	// ReleaseMissing is set by `volt status` (which asks the release
+	// repository; Discover itself stays offline) when the newest tag has no
+	// release there: a release whose publish step did not finish.
+	ReleaseMissing bool `json:"release_missing,omitempty"`
 }
 
 // Discover enumerates every releasable directory under root with its stream
@@ -129,6 +136,7 @@ func describe(root, dir string) (Stream, error) {
 	if err != nil {
 		return st, err
 	}
+	st.ReleaseRepo = cfg.ReleaseRepo
 
 	st.LastVersion = newestVersion(root, st.Prefix)
 	if st.LastVersion == "" {

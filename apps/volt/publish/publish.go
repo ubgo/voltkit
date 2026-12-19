@@ -39,6 +39,12 @@ type Publisher interface {
 // hard dependency of the workflows this replaces.
 type GH struct {
 	Dir string // repo directory gh runs in (it infers the GitHub repo from the remote)
+	// Repo is the release repository ("owner/name") when it is not the
+	// repository of Dir: .volt.yml's release_repo, for private source with
+	// public releases. Every `gh release` call then names it with --repo,
+	// and a release's tag is created in it first (see ensureTag). Empty:
+	// gh publishes to the repository of Dir, as before.
+	Repo string
 }
 
 // run executes gh in the repo directory as the chosen credential
@@ -48,8 +54,45 @@ func (g GH) run(args ...string) (string, error) {
 	return ghcli.Run(g.Dir, nil, args...)
 }
 
+// release runs one `gh release` subcommand against the release repository:
+// --repo is added when one is set, so no call can reach the source
+// repository by omission.
+func (g GH) release(args ...string) (string, error) {
+	full := append([]string{"release"}, args...)
+	if g.Repo != "" {
+		full = append(full, "--repo", g.Repo)
+	}
+	return g.run(full...)
+}
+
+// ensureTag creates tag in the release repository when it is not there yet,
+// pointing at the head of that repository's default branch. The release
+// repository holds no source code, so the commit a version was built from
+// cannot be named there; that commit keeps its tag in the source repository.
+// The tag must exist in the release repository all the same: `gh release
+// create --verify-tag` refuses a release whose tag is missing (instead of
+// silently making one), and the generated install scripts find a stream's
+// newest version by listing the release repository's tags.
+func (g GH) ensureTag(tag string) error {
+	if _, err := g.run("api", "repos/"+g.Repo+"/git/ref/tags/"+tag, "--jq", ".ref"); err == nil {
+		return nil
+	}
+	branch, err := g.run("api", "repos/"+g.Repo, "--jq", ".default_branch")
+	if err != nil {
+		return fmt.Errorf("read release repository %s: %w", g.Repo, err)
+	}
+	sha, err := g.run("api", "repos/"+g.Repo+"/commits/"+branch, "--jq", ".sha")
+	if err != nil || sha == "" {
+		return fmt.Errorf("release repository %s has no commit on %s to tag (push a README first): %v", g.Repo, branch, err)
+	}
+	if _, err := g.run("api", "-X", "POST", "repos/"+g.Repo+"/git/refs", "-f", "ref=refs/tags/"+tag, "-f", "sha="+sha, "--jq", ".ref"); err != nil {
+		return fmt.Errorf("create tag %s in release repository %s: %w", tag, g.Repo, err)
+	}
+	return nil
+}
+
 func (g GH) ReleaseExists(tag string) bool {
-	_, err := g.run("release", "view", tag, "--json", "tagName")
+	_, err := g.release("view", tag, "--json", "tagName")
 	return err == nil
 }
 
@@ -58,29 +101,34 @@ func (g GH) CreateOrUpdate(tag, title, notesFile string, assets []string) error 
 	// contains backticks, and a shell-interpolated body is how ubgo/buildinfo
 	// published releases with executed-command output spliced in (2026-08-20).
 	if g.ReleaseExists(tag) {
-		if _, err := g.run("release", "edit", tag, "--title", title, "--notes-file", notesFile); err != nil {
+		if _, err := g.release("edit", tag, "--title", title, "--notes-file", notesFile); err != nil {
 			return err
 		}
 		if len(assets) > 0 {
-			args := append([]string{"release", "upload", tag, "--clobber"}, assets...)
-			if _, err := g.run(args...); err != nil {
+			args := append([]string{"upload", tag, "--clobber"}, assets...)
+			if _, err := g.release(args...); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	args := []string{"release", "create", tag, "--title", title, "--notes-file", notesFile, "--verify-tag"}
+	if g.Repo != "" {
+		if err := g.ensureTag(tag); err != nil {
+			return err
+		}
+	}
+	args := []string{"create", tag, "--title", title, "--notes-file", notesFile, "--verify-tag"}
 	args = append(args, assets...)
-	_, err := g.run(args...)
+	_, err := g.release(args...)
 	return err
 }
 
 func (g GH) FetchBody(tag string) (string, error) {
-	return g.run("release", "view", tag, "--json", "body", "--jq", ".body")
+	return g.release("view", tag, "--json", "body", "--jq", ".body")
 }
 
 func (g GH) FetchAssetNames(tag string) ([]string, error) {
-	out, err := g.run("release", "view", tag, "--json", "assets", "--jq", ".assets[].name")
+	out, err := g.release("view", tag, "--json", "assets", "--jq", ".assets[].name")
 	if err != nil {
 		return nil, err
 	}
